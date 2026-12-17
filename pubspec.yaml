@@ -1,23 +1,24 @@
 name: telemedicine_fixed
-description: A new Flutter project.
+description: Nabha Seva telemedicine appointments and private prescriptions.
 publish_to: 'none'
 
 version: 1.0.0+1
 
 environment:
-  sdk: ">=3.0.0 <4.0.0"
+  sdk: ">=3.9.0 <4.0.0"
+  flutter: ">=3.35.1"
 
 dependencies:
   flutter:
     sdk: flutter
 
-  firebase_core: ^2.27.0
-  firebase_auth: ^4.17.0
-  cloud_firestore: ^4.15.0
+  firebase_core: ^4.2.1
+  firebase_auth: ^6.1.2
+  cloud_firestore: ^6.1.0
 
-  image_gallery_saver: ^2.0.3
-  permission_handler: ^11.3.1
-  path_provider: ^2.1.2
+  cupertino_icons: ^1.0.8
+  file_picker: ^10.3.10
+  share_plus: ^11.1.0
 
 dev_dependencies:
   flutter_test:
@@ -32,7 +33,7 @@ flutter:
     - assets/logo.png
 
 flutter_native_splash:
-  color: "#1565C0"
+  color: "#142E4A"
   android: true
   ios: true
 
@@ -40,5 +41,5 @@ flutter_icons:
   android: true
   ios: true
   image_path: "assets/logo.png"
-  adaptive_icon_background: "#1565C0"
+  adaptive_icon_background: "#142E4A"
   adaptive_icon_foreground: "assets/logo.png"

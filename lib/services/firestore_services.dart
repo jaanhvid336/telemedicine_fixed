@@ -3,32 +3,17 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 class FirestoreService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
-  /// Fetch all doctors for patient screen
+  // Use the signed-in directory, never another person’s private user record.
   Future<List<Map<String, dynamic>>> fetchDoctors() async {
-    QuerySnapshot doctorProfiles = await _firestore
-        .collection('doctor_profiles')
-        .get();
-
-    List<Map<String, dynamic>> doctors = [];
-
-    for (var doc in doctorProfiles.docs) {
-      String uid = doc.id;
-
-      DocumentSnapshot userDoc = await _firestore
-          .collection('users')
-          .doc(uid)
-          .get();
-
-      if (userDoc.exists) {
-        doctors.add({
-          'name': userDoc['name'],
-          'speciality': doc['speciality'],
-          'experience': doc['experience'],
-          'phoneNo': doc['phoneNo'],
-        });
-      }
-    }
-
-    return doctors;
+    final profiles = await _firestore.collection('doctor_profile').get();
+    return [
+      for (final profile in profiles.docs)
+        {
+          'name': profile.data()['name'] ?? profile.data()['doctorName'],
+          'speciality': profile.data()['speciality'],
+          'experience': profile.data()['experience'],
+          'phoneNo': profile.data()['phone'],
+        },
+    ];
   }
 }

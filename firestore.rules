@@ -1,0 +1,164 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function participant(record) {
+      return signedIn() && (request.auth.uid == record.patientId
+        || request.auth.uid == record.doctorId);
+    }
+
+    function account(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    function text(value, maxLength) {
+      return value is string && value.size() <= maxLength && value.trim().size() > 0;
+    }
+
+    // As in the app, registration chooses a role. It is not a credential check.
+    // Neither a doctor role nor a directory entry confers access to records.
+    match /users/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'role', 'email', 'createdAt'])
+        && request.resource.data.role in ['patient', 'doctor']
+        && text(request.resource.data.name, 200)
+        && request.resource.data.email.lower() == request.auth.token.email.lower()
+        && request.resource.data.createdAt == request.time;
+    }
+
+    match /doctor_profile/{uid} {
+      function validProfile(data) {
+        let owner = account(uid);
+        return owner.role == 'doctor' && data.uid == uid
+          && text(data.name, 200) && data.name == owner.name
+          && data.createdAt is timestamp
+          && data.phone is string && data.phone.size() <= 200
+          && data.degree is string && data.degree.size() <= 200
+          && data.experience is string && data.experience.size() <= 200
+          && data.speciality is string && data.speciality.size() <= 200;
+      }
+
+      function profileFields() {
+        return ['uid', 'name', 'phone', 'degree', 'experience', 'speciality', 'createdAt'];
+      }
+
+      allow read: if signedIn();
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(profileFields())
+        && validProfile(request.resource.data);
+      // Retain, but never allow a client to edit, any legacy fields.
+      allow update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(profileFields())
+        && validProfile(request.resource.data);
+    }
+
+    match /appointments/{id} {
+      function matchesDirectory(doctorId, name) {
+        let profile = get(/databases/$(database)/documents/doctor_profile/$(doctorId)).data;
+        return profile.uid == doctorId && account(doctorId).role == 'doctor'
+          && name == (text(profile.get('name', ''), 200) ? profile.name : profile.doctorName);
+      }
+
+      function validBooking(data) {
+        let patient = account(request.auth.uid);
+        return data.keys().hasOnly([
+            'doctorId', 'patientId', 'doctorName', 'patientName',
+            'date', 'time', 'status', 'createdAt'
+          ])
+          && patient.role == 'patient' && data.patientId == request.auth.uid
+          && text(data.patientName, 200) && data.patientName == patient.name
+          && data.doctorId is string && data.doctorId.matches('^[^/]{1,128}$')
+          && data.doctorId != data.patientId && text(data.doctorName, 200)
+          && matchesDirectory(data.doctorId, data.doctorName)
+          && text(data.date, 40) && text(data.time, 40)
+          && data.status == 'upcoming' && data.createdAt == request.time;
+      }
+
+      function validCompletion() {
+        let rxPath = /databases/$(database)/documents/prescriptions/$(id);
+        // A completed appointment and its new prescription must commit together.
+        return resource.data.status == 'accepted'
+          && request.resource.data.status == 'completed'
+          && request.resource.data.completedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'completedAt'])
+          && !exists(rxPath) && getAfter(rxPath).data.appointmentId == id;
+      }
+
+      function doctorAction() {
+        return request.auth.uid == resource.data.doctorId
+          && ((resource.data.status == 'upcoming'
+            && request.resource.data.status in ['accepted', 'rejected', 'postponed']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']))
+            || validCompletion());
+      }
+
+      function reschedule() {
+        return request.auth.uid == resource.data.patientId
+          && resource.data.status == 'postponed' && request.resource.data.status == 'upcoming'
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['date', 'time', 'status'])
+          && text(request.resource.data.date, 40) && text(request.resource.data.time, 40);
+      }
+
+      allow read: if participant(resource.data);
+      allow create: if signedIn() && id.matches('^[A-Za-z0-9_-]{1,128}$')
+        && validBooking(request.resource.data);
+      allow update: if signedIn() && (doctorAction() || reschedule());
+      // Keep parents of chats. Deleting a document does not delete its subcollections.
+      allow delete: if signedIn() && request.auth.uid == resource.data.patientId
+        && resource.data.status in ['upcoming', 'rejected', 'postponed'];
+
+      match /messages/{messageId} {
+        function canChat() {
+          let visit = get(/databases/$(database)/documents/appointments/$(id)).data;
+          return participant(visit) && visit.status in ['accepted', 'completed'];
+        }
+        allow read: if canChat();
+        allow create: if canChat()
+          && request.resource.data.keys().hasOnly(['text', 'senderId', 'createdAt'])
+          && request.resource.data.senderId == request.auth.uid
+          && text(request.resource.data.text, 4000)
+          && request.resource.data.createdAt == request.time;
+      }
+    }
+
+    match /prescriptions/{id} {
+      function validVisit(data) {
+        let visitPath = /databases/$(database)/documents/appointments/$(id);
+        let visit = get(visitPath).data;
+        return visit.status == 'accepted' && visit.doctorId == request.auth.uid
+          && account(request.auth.uid).role == 'doctor'
+          && data.doctorId == visit.doctorId && data.patientId == visit.patientId
+          && data.doctorName == visit.doctorName && data.patientName == visit.patientName
+          && getAfter(visitPath).data.status == 'completed';
+      }
+
+      function validPrescription(data) {
+        return data.keys().hasOnly([
+            'prescriptionId', 'appointmentId', 'doctorId', 'patientId', 'doctorName',
+            'patientName', 'disease', 'medicines', 'dosage', 'fee', 'createdAt'
+          ])
+          && data.prescriptionId == id && data.appointmentId == id
+          && data.createdAt == request.time
+          && text(data.doctorName, 200) && text(data.patientName, 200)
+          && text(data.disease, 1000) && text(data.medicines, 2000)
+          && text(data.dosage, 2000)
+          && data.fee is number && data.fee >= 0 && data.fee <= 999999.99
+          && data.fee == math.round(data.fee * 100) / 100.0;
+      }
+
+      // Existing prescriptions remain readable. The server alone can add
+      // pdfPath or backfill prescriptionId; clients cannot mutate records.
+      allow read: if participant(resource.data);
+      allow create: if signedIn() && id.matches('^[A-Za-z0-9_-]{1,128}$')
+        && validPrescription(request.resource.data)
+        && validVisit(request.resource.data);
+    }
+    // All other requests are denied by default.
+  }
+}

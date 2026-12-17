@@ -1,0 +1,20 @@
+{
+  "name": "telemedicine-rules-tests",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "firebase emulators:exec --only firestore,storage --config ../firebase.json --project demo-telemedicine-rules \"node --test rules.test.mjs\"",
+    "smoke": "firebase emulators:exec --only auth,firestore,storage --config ../firebase.json --project demo-telemedicine-rules \"node --test pdf.smoke.mjs\"",
+    "smoke:full": "firebase emulators:exec --only auth,firestore,storage,functions --config ../firebase.json --project demo-telemedicine-rules \"node pdf.smoke.mjs --auto\""
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "5.0.2",
+    "express": "5.3.0",
+    "firebase": "12.19.0",
+    "firebase-tools": "15.40.0"
+  }
+}

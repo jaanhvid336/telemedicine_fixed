@@ -1,16 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 
 class RescheduleAppointmentPage extends StatefulWidget {
-  final String appointmentId;
-  final String doctorId;
-
   const RescheduleAppointmentPage({
     super.key,
     required this.appointmentId,
     required this.doctorId,
+    this.doctorName = 'Doctor',
   });
+
+  final String appointmentId;
+  final String doctorId;
+  final String doctorName;
 
   @override
   State<RescheduleAppointmentPage> createState() =>
@@ -20,120 +21,130 @@ class RescheduleAppointmentPage extends StatefulWidget {
 class _RescheduleAppointmentPageState extends State<RescheduleAppointmentPage> {
   DateTime? selectedDate;
   TimeOfDay? selectedTime;
-
-  String patientName = "Patient";
-  Map<String, dynamic> doctorData = {
-    'name': 'Doctor',
-    'speciality': 'Not available',
-  };
-
-  @override
-  void initState() {
-    super.initState();
-    fetchPatientName();
-    fetchDoctorData();
-  }
-
-  Future<void> fetchPatientName() async {
-    final uid = FirebaseAuth.instance.currentUser!.uid;
-    final doc = await FirebaseFirestore.instance
-        .collection('users')
-        .doc(uid)
-        .get();
-
-    if (doc.exists) {
-      setState(() {
-        patientName = doc.data()?['name'] ?? "Patient";
-      });
-    }
-  }
-
-  Future<void> fetchDoctorData() async {
-    if (widget.doctorId.isEmpty) return;
-
-    final doc = await FirebaseFirestore.instance
-        .collection('doctors')
-        .doc(widget.doctorId)
-        .get();
-
-    if (doc.exists) {
-      setState(() {
-        doctorData = doc.data()!;
-      });
-    }
-  }
+  bool saving = false;
 
   Future<void> saveChanges() async {
-    if (selectedDate == null || selectedTime == null) return;
+    final date = selectedDate;
+    final time = selectedTime;
+    if (date == null || time == null || saving) return;
+    final slot = DateTime(
+      date.year,
+      date.month,
+      date.day,
+      time.hour,
+      time.minute,
+    );
+    if (!slot.isAfter(DateTime.now())) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Choose a time in the future.')),
+      );
+      return;
+    }
 
-    await FirebaseFirestore.instance
-        .collection('appointments')
-        .doc(widget.appointmentId)
-        .update({
-          'date':
-              "${selectedDate!.day}/${selectedDate!.month}/${selectedDate!.year}",
-          'time': selectedTime!.format(context),
-        });
-
-    Navigator.pop(context);
+    setState(() => saving = true);
+    try {
+      await FirebaseFirestore.instance
+          .collection('appointments')
+          .doc(widget.appointmentId)
+          .update({
+            'date': '${date.day}-${date.month}-${date.year}',
+            'time': "${time.hour}:${time.minute.toString().padLeft(2, '0')}",
+            'status': 'upcoming',
+          });
+      if (mounted) Navigator.pop(context);
+    } on FirebaseException {
+      if (!mounted) return;
+      setState(() => saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not reschedule. Check the appointment status.'),
+        ),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text("Reschedule Appointment")),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              "Hello, $patientName 👋",
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 10),
-            Text("Doctor: ${doctorData['name']}"),
-            Text("Speciality: ${doctorData['speciality']}"),
-            const SizedBox(height: 20),
-
-            ElevatedButton(
-              onPressed: () async {
-                selectedDate = await showDatePicker(
-                  context: context,
-                  firstDate: DateTime.now(),
-                  lastDate: DateTime(2030),
-                  initialDate: DateTime.now(),
-                );
-                setState(() {});
-              },
-              child: Text(
-                selectedDate == null
-                    ? "Select Date"
-                    : selectedDate.toString().split(" ")[0],
+      appBar: AppBar(title: const Text('Reschedule')),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        widget.doctorName,
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: 8),
+                      const Text('Request a new appointment time.'),
+                      const SizedBox(height: 20),
+                      OutlinedButton.icon(
+                        onPressed: saving
+                            ? null
+                            : () async {
+                                final now = DateTime.now();
+                                final date = await showDatePicker(
+                                  context: context,
+                                  firstDate: now,
+                                  lastDate: DateTime(2100),
+                                );
+                                if (mounted && date != null) {
+                                  setState(() => selectedDate = date);
+                                }
+                              },
+                        icon: const Icon(Icons.calendar_today_outlined),
+                        label: Text(
+                          selectedDate == null
+                              ? 'Select date'
+                              : MaterialLocalizations.of(
+                                  context,
+                                ).formatMediumDate(selectedDate!),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: saving
+                            ? null
+                            : () async {
+                                final time = await showTimePicker(
+                                  context: context,
+                                  initialTime: selectedTime ?? TimeOfDay.now(),
+                                );
+                                if (mounted && time != null) {
+                                  setState(() => selectedTime = time);
+                                }
+                              },
+                        icon: const Icon(Icons.schedule),
+                        label: Text(
+                          selectedTime?.format(context) ?? 'Select time',
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      FilledButton(
+                        onPressed:
+                            saving ||
+                                selectedDate == null ||
+                                selectedTime == null
+                            ? null
+                            : saveChanges,
+                        child: Text(
+                          saving ? 'Requesting…' : 'Request new time',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
-
-            ElevatedButton(
-              onPressed: () async {
-                selectedTime = await showTimePicker(
-                  context: context,
-                  initialTime: TimeOfDay.now(),
-                );
-                setState(() {});
-              },
-              child: Text(
-                selectedTime == null
-                    ? "Select Time"
-                    : selectedTime!.format(context),
-              ),
-            ),
-
-            const SizedBox(height: 20),
-            ElevatedButton(
-              onPressed: saveChanges,
-              child: const Text("Save Changes"),
-            ),
-          ],
+          ),
         ),
       ),
     );

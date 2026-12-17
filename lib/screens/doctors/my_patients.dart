@@ -1,188 +1,134 @@
-import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+
+import '../../ui/app_theme.dart';
+import '../../ui/clinic_widgets.dart';
 import '../patients/chat.dart';
 
 class MyPatientsPage extends StatelessWidget {
   const MyPatientsPage({super.key});
 
+  Future<void> _setStatus(
+    BuildContext context,
+    DocumentReference ref,
+    String status,
+  ) async {
+    try {
+      await ref.update({'status': status});
+    } on FirebaseException {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not update this appointment. Please retry.'),
+          ),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final doctorId = FirebaseAuth.instance.currentUser!.uid;
-
-    return Scaffold(
-      body: StreamBuilder<QuerySnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('appointments')
-            .where('doctorId', isEqualTo: doctorId)
-            .snapshots(),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-
-          if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-            return const Center(child: Text("No patients yet"));
-          }
-
-          return ListView.builder(
-            padding: const EdgeInsets.all(12),
-            itemCount: snapshot.data!.docs.length,
-            itemBuilder: (context, index) {
-              final appointmentDoc = snapshot.data!.docs[index];
-              final appointmentData =
-                  appointmentDoc.data() as Map<String, dynamic>;
-
-              final patientId = appointmentData['patientId'];
-              final status = appointmentData['status'] ?? 'upcoming';
-
-              return FutureBuilder<DocumentSnapshot>(
-                future: FirebaseFirestore.instance
-                    .collection('users')
-                    .doc(patientId)
-                    .get(),
-                builder: (context, userSnapshot) {
-                  String patientName =
-                      appointmentData['patientName'] ?? "Patient";
-
-                  if (userSnapshot.hasData && userSnapshot.data!.exists) {
-                    final userData =
-                        userSnapshot.data!.data() as Map<String, dynamic>;
-                    patientName = userData['name'] ?? patientName;
-                  }
-
-                  Color statusColor;
-                  switch (status) {
-                    case 'accepted':
-                      statusColor = Colors.green;
-                      break;
-                    case 'rejected':
-                      statusColor = Colors.red;
-                      break;
-                    case 'postponed':
-                      statusColor = Colors.orange;
-                      break;
-                    default:
-                      statusColor = Colors.blue;
-                  }
-
-                  return Card(
-                    elevation: 4,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('appointments')
+          .where('doctorId', isEqualTo: doctorId)
+          .snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return const Center(
+            child: CareNotice('Unable to load appointments.'),
+          );
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final docs = snapshot.data!.docs.toList();
+        if (docs.isEmpty) {
+          return const Center(
+            child: CareNotice(
+              'No patient appointments yet.',
+              icon: Icons.event_note,
+            ),
+          );
+        }
+        // Surface requests that need a decision before completed consultations.
+        const priority = {'upcoming': 0, 'accepted': 1, 'postponed': 2};
+        docs.sort((a, b) {
+          final rank = (priority[a.data()['status']] ?? 3).compareTo(
+            priority[b.data()['status']] ?? 3,
+          );
+          if (rank != 0) return rank;
+          final first = a.data()['createdAt'];
+          final second = b.data()['createdAt'];
+          return first is Timestamp && second is Timestamp
+              ? second.compareTo(first)
+              : 0;
+        });
+        return ListView.separated(
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 28),
+          itemCount: docs.length + 1,
+          separatorBuilder: (_, _) => const SizedBox(height: 14),
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return Text(
+                'Appointment queue',
+                style: Theme.of(context).textTheme.titleLarge,
+              );
+            }
+            final doc = docs[index - 1];
+            final data = doc.data();
+            final status = data['status']?.toString() ?? 'upcoming';
+            final patientName = data['patientName']?.toString().trim() ?? '';
+            final name = patientName.isEmpty ? 'Patient' : patientName;
+            return AppointmentCard(
+              name: name,
+              status: status,
+              date: data['date']?.toString() ?? 'Date not set',
+              time: data['time']?.toString() ?? 'Time not set',
+              actions: [
+                if (status == 'upcoming') ...[
+                  FilledButton.icon(
+                    onPressed: () =>
+                        _setStatus(context, doc.reference, 'accepted'),
+                    icon: const Icon(Icons.check),
+                    label: const Text('Accept'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () =>
+                        _setStatus(context, doc.reference, 'postponed'),
+                    child: const Text('Postpone'),
+                  ),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: CareColors.danger,
                     ),
-                    margin: const EdgeInsets.symmetric(vertical: 8),
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          /// Patient Name
-                          Text(
-                            patientName,
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-
-                          const SizedBox(height: 4),
-
-                          Text(
-                            "${appointmentData['date']} • ${appointmentData['time']}",
-                            style: const TextStyle(color: Colors.grey),
-                          ),
-
-                          const SizedBox(height: 6),
-
-                          Text(
-                            "Status: $status",
-                            style: TextStyle(
-                              color: statusColor,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-
-                          const SizedBox(height: 12),
-
-                          /// UPCOMING → Accept / Reject / Postpone
-                          if (status == 'upcoming') ...[
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: ElevatedButton(
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: Colors.green,
-                                    ),
-                                    onPressed: () {
-                                      appointmentDoc.reference.update({
-                                        'status': 'accepted',
-                                      });
-                                    },
-                                    child: const Text("Accept"),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: ElevatedButton(
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: Colors.red,
-                                    ),
-                                    onPressed: () {
-                                      appointmentDoc.reference.update({
-                                        'status': 'rejected',
-                                      });
-                                    },
-                                    child: const Text("Reject"),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-                            SizedBox(
-                              width: double.infinity,
-                              child: OutlinedButton(
-                                onPressed: () {
-                                  appointmentDoc.reference.update({
-                                    'status': 'postponed',
-                                  });
-                                },
-                                child: const Text("Postpone"),
-                              ),
-                            ),
-                          ],
-
-                          /// ACCEPTED → Show Chat Button
-                          if (status == 'accepted' || status == 'completed')
-                            SizedBox(
-                              width: double.infinity,
-                              child: ElevatedButton.icon(
-                                icon: const Icon(Icons.chat),
-                                label: const Text("Chat"),
-                                onPressed: () {
-                                  Navigator.push(
-                                    context,
-                                    MaterialPageRoute(
-                                      builder: (_) => ChatPage(
-                                        appointmentId: appointmentDoc.id,
-                                        otherUserName: patientName,
-                                        isAccepted: true,
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                            ),
-                        ],
+                    onPressed: () =>
+                        _setStatus(context, doc.reference, 'rejected'),
+                    child: const Text('Reject'),
+                  ),
+                ],
+                if (status == 'accepted' || status == 'completed')
+                  FilledButton.icon(
+                    icon: const Icon(Icons.chat_bubble_outline),
+                    label: const Text('Chat'),
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ChatPage(
+                          appointmentId: doc.id,
+                          otherUserName: name,
+                          isAccepted: true,
+                        ),
                       ),
                     ),
-                  );
-                },
-              );
-            },
-          );
-        },
-      ),
+                  ),
+              ],
+            );
+          },
+        );
+      },
     );
   }
 }

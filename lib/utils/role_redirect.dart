@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import '../services/auth_services.dart';
 import '../screens/login_screen.dart';
 import '../screens/patients/patient_home.dart';
 import '../screens/doctors/doctor_home.dart';
@@ -54,6 +55,14 @@ class _RoleRedirectState extends State<RoleRedirect> {
       if (role == 'patient') {
         _go(const PatientHome());
       } else if (role == 'doctor') {
+        try {
+          await AuthService().ensureDoctorDirectoryEntry(
+            user.uid,
+            data?['name']?.toString() ?? 'Doctor',
+          );
+        } on FirebaseException {
+          // Keep the doctor's account accessible if directory sync is unavailable.
+        }
         _go(const DoctorHome());
       } else {
         _go(const LoginScreen());

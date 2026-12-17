@@ -1,0 +1,17 @@
+{
+  "name": "nabha-seva-prescriptions",
+  "description": "Authenticated prescription PDFs backed by Firestore and Cloud Storage",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.js",
+  "engines": {"node": "22"},
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "sample": "node test/sample.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.6.0",
+    "firebase-functions": "^7.0.0",
+    "pdfkit": "^0.17.2"
+  }
+}

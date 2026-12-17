@@ -25,6 +25,10 @@ class AuthService {
         'createdAt': FieldValue.serverTimestamp(),
       });
 
+      if (role == 'doctor') {
+        await ensureDoctorDirectoryEntry(cred.user!.uid, name);
+      }
+
       return null; // success
     } on FirebaseAuthException catch (e) {
       return e.message;
@@ -53,9 +57,33 @@ class AuthService {
         throw "User data not found";
       }
 
-      return userDoc.data() as Map<String, dynamic>;
+      final data = userDoc.data() as Map<String, dynamic>;
+      if (data['role'] == 'doctor') {
+        await ensureDoctorDirectoryEntry(
+          cred.user!.uid,
+          data['name'] as String? ?? 'Doctor',
+        );
+      }
+
+      return data;
     } on FirebaseAuthException catch (e) {
       throw e.message ?? "Login failed";
     }
+  }
+
+  Future<void> ensureDoctorDirectoryEntry(String uid, String name) async {
+    final profile = _firestore.collection('doctor_profile').doc(uid);
+    final existing = await profile.get();
+    if (existing.exists) return;
+
+    await profile.set({
+      'uid': uid,
+      'name': name,
+      'phone': '',
+      'degree': '',
+      'experience': '',
+      'speciality': '',
+      'createdAt': FieldValue.serverTimestamp(),
+    });
   }
 }

@@ -1,334 +1,212 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'chat.dart';
 
-class BookAppointment extends StatefulWidget {
+import '../../ui/clinic_widgets.dart';
+import 'patient_appointments.dart';
+
+class BookAppointment extends StatelessWidget {
   const BookAppointment({super.key});
 
   @override
-  State<BookAppointment> createState() => _BookAppointmentState();
+  Widget build(BuildContext context) {
+    return const PatientAppointments(bookingForm: _BookingForm());
+  }
 }
 
-class _BookAppointmentState extends State<BookAppointment> {
-  String? doctorId;
-  String? doctorName;
-  String? selectedDate;
-  String? selectedTime;
-  String patientName = '';
-
-  final user = FirebaseAuth.instance.currentUser!;
+class _BookingForm extends StatefulWidget {
+  const _BookingForm();
 
   @override
-  void initState() {
-    super.initState();
-    _loadPatientName();
-  }
+  State<_BookingForm> createState() => _BookingFormState();
+}
 
-  Future<void> _loadPatientName() async {
-    final doc = await FirebaseFirestore.instance
-        .collection('users')
-        .doc(user.uid)
-        .get();
+class _BookingFormState extends State<_BookingForm>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
 
-    if (doc.exists) {
-      setState(() {
-        patientName = doc.data()?['name'] ?? 'Patient';
-      });
-    }
-  }
+  String? doctorId;
+  String? doctorName;
+  DateTime? selectedDate;
+  TimeOfDay? selectedTime;
+  bool saving = false;
+
+  final user = FirebaseAuth.instance.currentUser!;
+  final doctors = FirebaseFirestore.instance
+      .collection('doctor_profile')
+      .snapshots();
 
   Future<void> pickDateTime() async {
+    final now = DateTime.now();
     final date = await showDatePicker(
       context: context,
-      initialDate: DateTime.now(),
-      firstDate: DateTime.now(),
+      initialDate: selectedDate != null && selectedDate!.isAfter(now)
+          ? selectedDate
+          : now,
+      firstDate: now,
       lastDate: DateTime(2100),
     );
-    if (date == null) return;
+    if (!mounted || date == null) return;
 
     final time = await showTimePicker(
       context: context,
-      initialTime: TimeOfDay.now(),
+      initialTime: selectedTime ?? TimeOfDay.now(),
     );
-    if (time == null) return;
+    if (!mounted || time == null) return;
 
     setState(() {
-      selectedDate = "${date.day}-${date.month}-${date.year}";
-      selectedTime = "${time.hour}:${time.minute.toString().padLeft(2, '0')}";
+      selectedDate = date;
+      selectedTime = time;
     });
   }
 
   Future<void> confirmAppointment() async {
-    if (doctorId == null || selectedDate == null || selectedTime == null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text("Please select all fields")));
+    final date = selectedDate;
+    final time = selectedTime;
+    if (saving || doctorId == null || date == null || time == null) return;
+    final requested = DateTime(
+      date.year,
+      date.month,
+      date.day,
+      time.hour,
+      time.minute,
+    );
+    final messenger = ScaffoldMessenger.of(context);
+    if (!requested.isAfter(DateTime.now())) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Choose a time in the future.')),
+      );
       return;
     }
 
-    await FirebaseFirestore.instance.collection('appointments').add({
-      'patientId': user.uid,
-      'patientName': patientName,
-      'doctorId': doctorId,
-      'doctorName': doctorName,
-      'date': selectedDate,
-      'time': selectedTime,
-      'status': 'upcoming',
-      'createdAt': Timestamp.now(),
-    });
-
-    setState(() {
-      selectedDate = null;
-      selectedTime = null;
-    });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text("Appointment booked successfully")),
-    );
+    setState(() => saving = true);
+    try {
+      final profile = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+      if (!mounted) return;
+      await FirebaseFirestore.instance.collection('appointments').add({
+        'patientId': user.uid,
+        'patientName': profile.data()?['name'] ?? 'Patient',
+        'doctorId': doctorId,
+        'doctorName': doctorName,
+        'date': '${date.day}-${date.month}-${date.year}',
+        'time': "${time.hour}:${time.minute.toString().padLeft(2, '0')}",
+        'status': 'upcoming',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      if (!mounted) return;
+      setState(() {
+        selectedDate = null;
+        selectedTime = null;
+      });
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Appointment requested.')),
+      );
+    } on FirebaseException {
+      if (mounted) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Could not request this appointment. Please retry.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text("Book Appointment"),
-        backgroundColor: Colors.blue,
-        foregroundColor: Colors.black,
-        elevation: 1,
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
+    super.build(context);
+    final date = selectedDate;
+    final time = selectedTime;
+    final hasSlot = date != null && time != null;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            /// ---------------- SELECT DOCTOR ----------------
-            StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance
-                  .collection('doctor_profile')
-                  .snapshots(),
-              builder: (context, snapshot) {
-                if (!snapshot.hasData) {
-                  return const CircularProgressIndicator();
-                }
-
-                return DropdownButtonFormField<String>(
-                  decoration: InputDecoration(
-                    labelText: "Select Doctor",
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  items: snapshot.data!.docs.map((doc) {
-                    final data = doc.data() as Map<String, dynamic>;
-
-                    final name = data['doctorName'] ?? data['name'] ?? 'Doctor';
-                    final speciality = data['speciality'];
-
-                    final displayText =
-                        (speciality != null && speciality.toString().isNotEmpty)
-                        ? "$name (${speciality})"
-                        : name;
-
-                    return DropdownMenuItem<String>(
-                      value: data['uid'],
-                      child: Text(displayText),
-                    );
-                  }).toList(),
-                  onChanged: (value) {
-                    final doc = snapshot.data!.docs.firstWhere(
-                      (d) => (d.data() as Map<String, dynamic>)['uid'] == value,
-                    );
-
-                    final data = doc.data() as Map<String, dynamic>;
-
-                    setState(() {
-                      doctorId = data['uid'];
-                      doctorName =
-                          data['doctorName'] ?? data['name'] ?? 'Doctor';
-                    });
-                  },
-                );
-              },
+            Text(
+              'Book an appointment',
+              style: Theme.of(context).textTheme.titleLarge,
             ),
-
-            const SizedBox(height: 25),
-
-            /// SELECT DATE BUTTON
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                icon: const Icon(Icons.calendar_month, color: Colors.black),
-                label: const Text(
-                  "Select Date & Time",
-                  style: TextStyle(color: Colors.black),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color.fromARGB(255, 239, 253, 160),
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(30),
-                  ),
-                ),
-                onPressed: pickDateTime,
-              ),
-            ),
-
             const SizedBox(height: 20),
-
-            /// CONFIRM BUTTON
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                icon: const Icon(Icons.check_circle, color: Colors.black),
-                label: const Text(
-                  "Confirm Appointment",
-                  style: TextStyle(color: Colors.black),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.green,
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(30),
-                  ),
-                ),
-                onPressed: confirmAppointment,
-              ),
-            ),
-
-            const SizedBox(height: 30),
-            const Divider(),
-            const SizedBox(height: 10),
-
-            const Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                "My Appointments",
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-            ),
-
-            const SizedBox(height: 10),
-
-            /// ---------------- MY APPOINTMENTS ----------------
-            StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance
-                  .collection('appointments')
-                  .where('patientId', isEqualTo: user.uid)
-                  .snapshots(),
+            StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: doctors,
               builder: (context, snapshot) {
-                if (!snapshot.hasData) {
-                  return const CircularProgressIndicator();
+                if (snapshot.hasError) {
+                  return const CareNotice('Unable to load doctors right now.');
                 }
-
-                if (snapshot.data!.docs.isEmpty) {
-                  return const Text("No appointments yet");
+                if (!snapshot.hasData) return const LinearProgressIndicator();
+                final profiles = <String, Map<String, dynamic>>{};
+                for (final doc in snapshot.data!.docs) {
+                  final uid = doc.data()['uid'];
+                  if (uid is String && uid == doc.id) {
+                    profiles[uid] = doc.data();
+                  }
                 }
-
+                if (profiles.isEmpty) {
+                  return const CareNotice('No doctors are available yet.');
+                }
+                final selected = profiles.containsKey(doctorId)
+                    ? doctorId
+                    : null;
                 return Column(
-                  children: snapshot.data!.docs.map((doc) {
-                    final data = doc.data() as Map<String, dynamic>;
-                    final status = data['status'] ?? 'upcoming';
-
-                    Color statusColor;
-                    switch (status) {
-                      case 'accepted':
-                        statusColor = Colors.green;
-                        break;
-                      case 'rejected':
-                        statusColor = Colors.red;
-                        break;
-                      case 'postponed':
-                        statusColor = Colors.orange;
-                        break;
-                      default:
-                        statusColor = Colors.blue;
-                    }
-
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    DropdownButtonFormField<String>(
+                      key: ValueKey(selected),
+                      initialValue: selected,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Doctor',
+                        prefixIcon: Icon(Icons.medical_services_outlined),
                       ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              data['doctorName'] ?? 'Doctor',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                              ),
+                      items: [
+                        for (final profile in profiles.entries)
+                          DropdownMenuItem(
+                            value: profile.key,
+                            child: Text(
+                              _label(profile.value),
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            const SizedBox(height: 6),
-                            Text("${data['date']} • ${data['time']}"),
-                            const SizedBox(height: 6),
-                            Text(
-                              "Status: $status",
-                              style: TextStyle(
-                                color: statusColor,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-
-                            /// CHAT + DELETE ROW
-                            Row(
-                              children: [
-                                if (status == 'accepted' ||
-                                    status == 'completed')
-                                  Expanded(
-                                    child: ElevatedButton.icon(
-                                      icon: const Icon(Icons.chat),
-                                      label: const Text("Chat"),
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: const Color.fromARGB(
-                                          255,
-                                          245,
-                                          246,
-                                          246,
-                                        ),
-                                      ),
-                                      onPressed: () {
-                                        Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (_) => ChatPage(
-                                              appointmentId: doc.id,
-                                              otherUserName:
-                                                  data['doctorName'] ??
-                                                  'Doctor',
-                                              isAccepted: true,
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                  ),
-
-                                if (status == 'accepted')
-                                  const SizedBox(width: 10),
-
-                                Expanded(
-                                  child: OutlinedButton.icon(
-                                    icon: const Icon(
-                                      Icons.delete,
-                                      color: Colors.red,
-                                    ),
-                                    label: const Text(
-                                      "Delete",
-                                      style: TextStyle(color: Colors.red),
-                                    ),
-                                    onPressed: () => doc.reference.delete(),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
+                          ),
+                      ],
+                      onChanged: saving
+                          ? null
+                          : (value) {
+                              final data = profiles[value];
+                              if (data == null) return;
+                              setState(() {
+                                doctorId = value;
+                                doctorName = _name(data);
+                              });
+                            },
+                    ),
+                    const SizedBox(height: 14),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.event_outlined),
+                      label: Text(
+                        hasSlot
+                            ? '${MaterialLocalizations.of(context).formatMediumDate(date)}  ·  ${time.format(context)}'
+                            : 'Choose date and time',
                       ),
-                    );
-                  }).toList(),
+                      onPressed: saving ? null : pickDateTime,
+                    ),
+                    const SizedBox(height: 14),
+                    FilledButton(
+                      onPressed: !saving && selected != null && hasSlot
+                          ? confirmAppointment
+                          : null,
+                      child: Text(
+                        saving ? 'Requesting…' : 'Request appointment',
+                      ),
+                    ),
+                  ],
                 );
               },
             ),
@@ -336,5 +214,18 @@ class _BookAppointmentState extends State<BookAppointment> {
         ),
       ),
     );
+  }
+
+  String _name(Map<String, dynamic> data) {
+    final name = data['name']?.toString() ?? '';
+    return name.trim().isNotEmpty
+        ? name
+        : data['doctorName']?.toString() ?? 'Doctor';
+  }
+
+  String _label(Map<String, dynamic> data) {
+    final name = _name(data);
+    final speciality = data['speciality']?.toString().trim() ?? '';
+    return speciality.isEmpty ? name.toString() : '$name · $speciality';
   }
 }

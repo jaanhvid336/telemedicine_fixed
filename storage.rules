@@ -1,0 +1,19 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // A file is visible only after the trusted renderer publishes its path.
+    // No bucket listing, client writes, public links, or catch-all read rules.
+    match /prescriptions/{id}/prescription.pdf {
+      function participant() {
+        let rx = firestore.get(/databases/(default)/documents/prescriptions/$(id)).data;
+        return 'prescriptionId' in rx && 'pdfPath' in rx
+          && rx.prescriptionId == id
+          && rx.pdfPath == 'prescriptions/' + id + '/prescription.pdf'
+          && (rx.doctorId == request.auth.uid || rx.patientId == request.auth.uid);
+      }
+      allow get: if request.auth != null && id.matches('^[A-Za-z0-9_-]{1,128}$')
+        && firestore.exists(/databases/(default)/documents/prescriptions/$(id))
+        && participant();
+    }
+  }
+}
